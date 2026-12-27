@@ -120,7 +120,7 @@ func setup(warna: String, ringan := false, kiper := false) -> void:
 	add_child(m)
 	sk = m.find_children("*", "Skeleton3D", true, false)[0]
 	ap = m.find_children("*", "AnimationPlayer", true, false)[0]
-	for n in ULANG:
+	for n in ULANG.filter(ap.has_animation):
 		ap.get_animation(n).loop_mode = Animation.LOOP_LINEAR
 	main("idle")
 	ap.seek(randf() * 3.0, true)
@@ -239,6 +239,9 @@ func main(nama_anim: String, cepat := 1.0, ulang := false) -> void:
 
 
 func _process(dt: float) -> void:
+	if toleh == null:
+		set_process(false)
+		return
 	t += dt
 	t_kedip -= dt
 	if t_kedip < -0.16:
