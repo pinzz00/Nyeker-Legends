@@ -1,0 +1,21 @@
+# Catatan Nyeker Legends (r29)
+- Godot 4.8, renderer gl_compatibility. Tes: `godot --headless --import && godot --headless -s tests/smoke.gd`
+- `model/karakter_pemain_anak_1.glb` pemain (12,5 rb segitiga), `model/penonton.glb` (3 rb). 20 tulang termasuk jari (4 jari menyatu 2 ruas + jempol).
+- Animasi di dalam GLB: idle, lari, oper, tembak, rebut, pusing, gol. Ubah di `tools/anim.py` (CLIPS), lalu `python3 -I tools/anim.py model/karakter_pemain_anak_1.glb model/penonton.glb`.
+- Animasi disusun manual dari pola gerak manusia, bukan motion capture.
+- `tools/rig_dari_hunyuan.py` hanya arsip cara rig (butuh file kerja sesi lama).
+- `pemain.gd`: warna baju lewat shader, nama+nomor punggung. `main.gd`: gameplay.
+- Belum: logo dada (tunggu PNG dari Pinzz), tes performa di HP, tes build APK.
+- Wajah (r14): geometri asli (mulut, gigi satuan, gusi, lidah, bola mata, kelopak) + 10 morph, tekstur `model/wajah.png` 1024. Dibuat `tools/wajah.py` (sekali jalan pada GLB lama). Ekspresi diatur di WAJAH (pemain.gd). Penonton tidak diubah.
+- Isi mulut (r15): `tools/mulut.py` (gigi lajur, lidah, rongga), jalankan setelah wajah.py.
+- Celetukan (r16): teks di `OMONGAN` (main.gd), dipicu `_ucap`; balon dan gerak mulut di `ucap` (pemain.gd). Suara (r17): `suara/<jenis>_<nomor>.mp3`, nomor sesuai urutan kalimat.
+- Kontrol dan fisika (r18): tombol ganti fungsi saat serang/bertahan; konstanta `G`, `SERET`, `GESEK` di main.gd.
+- Frekuensi celetukan (r19): jeda acak `hening` di `_ucap`.
+- Gawang (r20): `tools/gawang.py` mengolah GLB mentah; jaring disimulasikan di `Lembar` (main.gd), digambar `JARING_SHADER`.
+- Gerakan (r22): klip di `tools/anim.py`; ancang-ancang tendangan `_lepaskan`, condong badan di `_process`.
+- r23-r24: pemain `karakter_pemain_anak_1.glb`; kiper (P.i == 0) `karakter_kiper_anak_1.glb`, dibuat `tools/kiper.py` (bobot disalin dari pemain). Kiper belum punya morph wajah; 50 rb segitiga.
+- r25: tepisan jadi 3 jenis (tepis, rendah, samping; L/R) di `tools/anim.py`, dipilih di main.gd dari tinggi bola dan jarak.
+- r26: nama file kiper jadi `karakter_kiper_anak_1.glb`.
+- r27: gerak prosedural poin 1-2: pegas tulang di `fisika.gd`, condong badan `CONDONG*` di main.gd. Belum diuji di Godot.
+- r28: `fisika.gd` lengkap: transisi inersia (ganti cross-fade), pinggul membal, IK tapak kaki, dorongan benturan (`_dorong` di main.gd), di luar layar dilewati. Belum diuji di Godot dan di HP. Calon beban terbesar HP: kiper 50 rb segitiga.
+- r29: kiper diringankan 50 rb -> 14 rb segitiga (`tools/ringankan.py`; asli ada di r28). Fisika kiper: menghadap bola, kuda-kuda, geser samping prosedural, lompatan balistik + gedebuk, bola ikut tangan saat menangkap, tepisan memantul menjauhi gawang. Perbaikan: kaki tertinggal/bersilangan, kedip saat update ganda. Belum diuji di Godot/HP.
