@@ -239,9 +239,6 @@ func main(nama_anim: String, cepat := 1.0, ulang := false) -> void:
 
 
 func _process(dt: float) -> void:
-	if toleh == null:
-		set_process(false)
-		return
 	t += dt
 	t_kedip -= dt
 	if t_kedip < -0.16:
