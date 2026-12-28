@@ -32,7 +32,7 @@ J=acc(j,b,A['JOINTS_0'])[i];W=acc(j,b,A['WEIGHTS_0'])[i]
 T=np.array(im)/255;x=U%1;col=T[(x[:,1]*1023).astype(int),(x[:,0]*1023).astype(int)]
 h=(V[:,1]-V[:,1].min())/np.ptp(V[:,1])
 baju=(col.min(1)>.6)&(np.ptp(col,axis=1)<.12)&(h>.25)&(h<.69)
-U2=np.stack([np.zeros(len(V)),baju],1);print('vertex baju',int(baju.sum()))
+U2=np.where(baju[:,None],[0,3.],V[:,:2])   # y=3 penanda baju, lainnya proyeksi wajah;print('vertex baju',int(baju.sum()))
 out=bytearray();views=[]
 def view(x):
     while len(out)%4:out.append(0)

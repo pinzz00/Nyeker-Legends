@@ -5,6 +5,7 @@ const MODEL := preload("res://model/karakter_pemain_anak_1.glb")
 const MODEL_KIPER := preload("res://model/karakter_kiper_anak_1.glb")
 const MODEL_RINGAN := preload("res://model/penonton.glb")
 const WAJAH_TEX := preload("res://model/wajah.png")
+const WAJAH_KIPER := preload("res://model/wajah_kiper.png")
 const SHADER := """
 shader_type spatial;
 uniform sampler2D tex : source_color, filter_linear_mipmap;
@@ -36,9 +37,9 @@ void fragment() {
 		kasar = COLOR.a;
 	} else {
 		if (detail) c = mix(c, muka, COLOR.a);
-		if (UV2.y > 0.36 && UV2.y < 0.73 && c.r > c.g * 2.6) c = baju * min(c.r / 0.65, 1.2);
+		if (!kiper && UV2.y > 0.36 && UV2.y < 0.73 && c.r > c.g * 2.6) c = baju * min(c.r / 0.65, 1.2);
 	}
-	if (kiper && UV2.y > 0.5) c = baju * clamp(dot(texture(tex, UV).rgb, vec3(0.333)) / 0.65, 0.5, 1.1);
+	if (kiper && UV2.y > 2.5) c = baju * clamp(dot(texture(tex, UV).rgb, vec3(0.333)) / 0.65, 0.5, 1.1);
 	ALBEDO = c;
 	ROUGHNESS = kasar;
 	EMISSION = kilau;
@@ -48,7 +49,7 @@ static var shader: Shader
 static var bahan := {}
 const Pegas := preload("res://fisika.gd")
 const LANGKAH := ["jalan", "lari", "sprint"]
-const ULANG := ["idle", "lari", "pusing", "gol", "jalan", "sprint"]
+const ULANG := ["idle", "lari", "pusing", "gol", "jalan", "sprint", "pesawat"]
 
 var ap: AnimationPlayer
 var sk: Skeleton3D
@@ -73,6 +74,9 @@ var toleh: Toleh
 var pegas: Pegas
 var balon: Label3D
 var bicara := 0.0
+var lelah := 0.0
+var _fnapas := randf() * TAU
+var _vtoleh := Vector2.ZERO
 var _tw: Tween
 var mulut: AudioStreamPlayer
 
@@ -81,11 +85,34 @@ var mulut: AudioStreamPlayer
 class Toleh extends SkeletonModifier3D:
 	var yaw := 0.0
 	var pitch := 0.0
+	var badan := 0.0   # porsi tolehan yang diteruskan ke dada
+	var napas := 0.0
+	var pegas
 
 	func _process_modification_with_delta(_delta: float) -> void:
 		var s := get_skeleton()
+		# tulang bantu mengikuti sebagian putaran tulang lain, supaya lipatan halus
+		_ikut(s, "shoulderL", "armL", 0.35)
+		_ikut(s, "shoulderR", "armR", 0.35)
+		_ikut(s, "belly", "chest", 0.5)
+		for sisi in ["L", "R"]:
+			var kaki := s.find_bone("foot" + sisi)
+			var jari := s.find_bone("toe" + sisi)
+			if kaki >= 0 and jari >= 0:
+				var putar := s.get_bone_global_pose(kaki).basis.get_rotation_quaternion()
+				var tekuk: float = 0.4 * pegas.jari if pegas and sisi == "R" else 0.0
+				s.set_bone_pose_rotation(jari, Quaternion.IDENTITY.slerp(putar.inverse(), 0.4) * Quaternion(Vector3.RIGHT, tekuk))
+		var dada := s.find_bone("chest")
+		s.set_bone_pose_rotation(dada, Quaternion(Vector3.UP, yaw * badan) * Quaternion(Vector3.RIGHT, -napas) * s.get_bone_pose_rotation(dada))
 		var b := s.find_bone("head")
-		s.set_bone_pose_rotation(b, Quaternion(Vector3.UP, yaw) * Quaternion(Vector3.RIGHT, -pitch) * s.get_bone_pose_rotation(b))
+		s.set_bone_pose_rotation(b, Quaternion(Vector3.UP, yaw * -badan) * Quaternion(Vector3.RIGHT, napas * 0.7) * Quaternion(Vector3.UP, yaw) * Quaternion(Vector3.RIGHT, -pitch) * s.get_bone_pose_rotation(b))
+		_ikut(s, "neck", "head", 0.5)
+
+	func _ikut(s: Skeleton3D, bantu: String, sumber: String, porsi: float) -> void:
+		var a := s.find_bone(bantu)
+		var c := s.find_bone(sumber)
+		if a >= 0 and c >= 0:
+			s.set_bone_pose_rotation(a, Quaternion.IDENTITY.slerp(s.get_bone_pose_rotation(c).normalized(), porsi))
 
 # ekspresi per animasi
 const WAJAH := {
@@ -109,6 +136,9 @@ const WAJAH := {
 	"rebut": {"marah": 0.9},
 	"pusing": {"sedih": 0.6, "kaget": 0.35},
 	"gol": {"senang": 1.0, "teriak": 0.7},
+	"siuuu": {"teriak": 1.0, "marah": 0.3},
+	"lutut": {"teriak": 1.0, "senang": 0.4},
+	"pesawat": {"senang": 1.0, "teriak": 0.3},
 	"kalah": {"sedih": 1.0},
 }
 
@@ -125,7 +155,8 @@ func setup(warna: String, ringan := false, kiper := false) -> void:
 	main("idle")
 	ap.seek(randf() * 3.0, true)
 	if ringan:
-		ap.pause()
+		ap.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+		ap.seek(randf() * ap.current_animation_length, true)
 	mi = m.find_children("*", "MeshInstance3D", true, false)[0]
 	var key := warna + str(ringan) + str(kiper)
 	if not bahan.has(key):
@@ -135,7 +166,7 @@ func setup(warna: String, ringan := false, kiper := false) -> void:
 		mat = ShaderMaterial.new()
 		mat.shader = shader
 		mat.set_shader_parameter("tex", mi.mesh.surface_get_material(0).albedo_texture)
-		mat.set_shader_parameter("muka_tex", WAJAH_TEX)
+		mat.set_shader_parameter("muka_tex", WAJAH_KIPER if kiper else WAJAH_TEX)
 		mat.set_shader_parameter("detail", not ringan)
 		mat.set_shader_parameter("baju", Color(warna))
 		mat.set_shader_parameter("kiper", kiper)
@@ -147,6 +178,7 @@ func setup(warna: String, ringan := false, kiper := false) -> void:
 		pegas = Pegas.new()
 		sk.add_child(pegas)
 		toleh = Toleh.new()
+		toleh.pegas = pegas
 		sk.add_child(toleh)
 	if ringan:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -169,6 +201,15 @@ func nama(teks: String, nomor: int) -> void:
 		at.add_child(l)
 
 
+# penonton: dimajukan manual bergiliran agar ringan
+func sorak(gol: bool, dt: float) -> void:
+	var baru := "gol" if gol else "idle"
+	if baru != kini:
+		main(baru, gaya)
+		ap.seek(randf() * ap.current_animation_length)
+	ap.advance(dt)
+
+
 # tengah kedua telapak tangan, posisi dunia
 func tangan() -> Vector3:
 	var a := sk.get_bone_global_pose(sk.find_bone("handL")).origin
@@ -183,8 +224,11 @@ func ucap(teks: String, suara: AudioStream, db := 0.0) -> void:
 		add_child(mulut)
 	mulut.stream = suara
 	mulut.volume_db = db
-	mulut.play()
-	var lama := maxf(1.2, suara.get_length() + 0.3)
+	if suara:
+		mulut.play()
+	# tanpa suara, lama balon dihitung dari panjang teks
+	var durasi := suara.get_length() if suara else 0.06 * teks.length()
+	var lama := maxf(1.2, durasi + 0.3)
 	if not balon:
 		balon = Label3D.new()
 		balon.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -200,7 +244,7 @@ func ucap(teks: String, suara: AudioStream, db := 0.0) -> void:
 		add_child(balon)
 	balon.text = teks
 	balon.show()
-	bicara = suara.get_length()
+	bicara = durasi
 	if _tw:
 		_tw.kill()
 	_tw = create_tween()
@@ -230,9 +274,11 @@ func main(nama_anim: String, cepat := 1.0, ulang := false) -> void:
 	kini = nama_anim
 	if pegas:
 		pegas.ganti()
+		pegas.aksi = nama_anim
 		var menukik := nama_anim.begins_with("tepis") or nama_anim.begins_with("rendah") or nama_anim.begins_with("samping")
-		pegas.kaki = not (menukik or nama_anim in ["jatuh", "rebut"])
+		pegas.kaki = not (menukik or nama_anim in ["jatuh", "rebut", "siuuu", "lutut"])
 		pegas.kaku = menukik or nama_anim == "tangkap"
+		pegas.transisi = 16.0 if nama_anim in ULANG else 26.0
 	ap.play(nama_anim, 0.0 if pegas else 0.16)
 	if fase >= 0.0:
 		ap.seek(fase * ap.current_animation_length)
@@ -259,6 +305,8 @@ func _process(dt: float) -> void:
 	# gol: kaget sebentar dulu, baru teriak senang
 	if eks == "gol" and umur < 0.35:
 		target = {"kaget": 0.9}
+	elif eks == "siuuu" and umur < 1.0:
+		target = {"senang": 0.8}
 	elif eks == "idle" and fmod(t, 11.0) > 9.0:
 		target = {"senang": 0.45}
 
@@ -266,15 +314,22 @@ func _process(dt: float) -> void:
 	var l := to_local(lihat)
 	var yaw := atan2(-l.z, l.x)
 	var pitch := atan2(l.y - 1.45, Vector2(l.x, l.z).length())
-	if eks == "gol" or eks == "kalah" or eks == "pusing" or absf(yaw) > 2.2:
+	if eks in ["gol", "siuuu", "lutut", "pesawat"] or eks == "kalah" or eks == "pusing" or absf(yaw) > 2.2:
 		yaw = 0.0
 		pitch = -0.35 if eks == "kalah" else 0.0
 	var mata := Vector2(clampf((yaw - toleh.yaw) * 0.02, -0.008, 0.008), clampf((pitch - toleh.pitch) * 0.02, -0.006, 0.006))
 	if eks == "pusing":
 		mata = Vector2(cos(t * 7.0), sin(t * 7.0)) * 0.005
 	lirik = lirik.lerp(mata, minf(1.0, dt * 20.0))
-	toleh.yaw = lerpf(toleh.yaw, clampf(yaw, -0.6, 0.6), minf(1.0, dt * 6.0))
-	toleh.pitch = lerpf(toleh.pitch, clampf(pitch, -0.35, 0.25), minf(1.0, dt * 6.0))
+	# kepala berpegas: mulai dan berhenti menoleh dengan lembut
+	var h := minf(dt, 0.05)
+	_vtoleh += ((Vector2(clampf(yaw, -0.7, 0.7), clampf(pitch, -0.35, 0.25)) - Vector2(toleh.yaw, toleh.pitch)) * 81.0 - _vtoleh * 16.0) * h
+	toleh.yaw += _vtoleh.x * h
+	toleh.pitch += _vtoleh.y * h
+	toleh.badan = move_toward(toleh.badan, 0.28 if kini in ["idle", "jalan", "lari"] else 0.0, dt)
+	# napas makin cepat dan dalam saat lelah
+	_fnapas = fmod(_fnapas + dt * (1.8 + 6.0 * lelah), TAU)
+	toleh.napas = sin(_fnapas) * (0.012 + 0.045 * lelah)
 
 	for n in muka:
 		muka[n] = lerpf(muka[n], target.get(n, 0.0) * gaya, minf(1.0, dt * 12.0))

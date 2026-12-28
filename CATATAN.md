@@ -1,4 +1,28 @@
-# Catatan Nyeker Legends (r29)
+# Catatan Nyeker Legends (r58)
+- r58: desa 4 sisi (16 rumah/pos ronda, mushola, warung; posisi di main.gd `_kampung`), mushola diperlebar 1,3x, atap bata/bilik dipendekkan (`tools/atap.py`), pohon dari `tools/desa_pohon.json` dibagi per petak, model diringankan, kamera dinaikkan. Belum diuji di Godot/HP.
+- r57: 6 penonton duduk di bangku (`tools/duduk.py`, main.gd `_penonton`), rumah dipindah, pohon keliling 4 sisi (118 pohon, +-250 rb segitiga, jenis 3-5 = `*_ringan_1.glb`). Belum diuji di Godot/HP.
+- r56: tanah diperluas + desa jauh; model penonton ringan ditambahkan (belum dipakai).
+- r55: nama file model diseragamkan seperti `karakter_pemain_anak_1.glb`.
+- r54: 3 rumah/warung + bapak penjual (`tools/bangunan.py`, main.gd `_kampung`), umbul-umbul dinaikkan. Belum diuji di Godot/HP.
+- r53: pohon 3D (`tools/pohon.py` -> `model/pohon_*_1.glb`, posisi `pohon_posisi.gd`), rumah dan warung lama dihapus, kamera direndahkan. Belum diuji di Godot/HP.
+- r52: penonton hanya 10 orang di pinggir lapangan sisi jauh; tribun dan kerumunan dihapus. Belum diuji di Godot/HP.
+- r51: lapangan mengikuti gambar referensi: rumput + bagian botak, garis lengkap, pagar keliling. Belum diuji di Godot/HP.
+- r50: lapangan hanya tanah cokelat dan rumput, pasir terang dihapus. Belum diuji di Godot/HP.
+- r49: tekstur tanah/pasir (`tools/tanah.py` -> `model/tanah.png`), dipasang shader dunia di main.gd. Belum diuji di Godot/HP.
+- r48: lapangan jadi lapangan desa: pasir, tanah, rumput di pinggir, garis kapur pudar, kerikil, genangan. Belum diuji di Godot/HP.
+- r47: lapangan baru `tools/dunia.py` -> `model/dunia.glb` (rumah, warung, pohon, tribun, umbul-umbul), MSAA 2x. Belum diuji di Godot/HP.
+- r46: arah selebrasi diacak tiap gol (main.gd `arah_lari`, `putar_pesawat`). Belum diuji di Godot/HP.
+- r45: selebrasi diacak: siuuu, meluncur lutut, pesawat (anim.py `lutut`/`pesawat`, main.gd `selebrasi`). Belum diuji di Godot/HP.
+- r44: zoom gol diubah: posisi kamera diam (`diam`), hanya menoleh ke pencetak gol dan zoom lewat fov. Belum diuji di Godot/HP.
+- r43: kamera zoom ke pencetak gol saat selebrasi (main.gd `zoom`, `fokus`). Belum diuji di Godot/HP.
+- r42: siuuu disesuaikan dengan aslinya: lari 0,7 dtk dulu (`pause` gol 3,2), tangan ke atas saat melayang, mendarat tangan dihempas ke bawah. Belum diuji di Godot/HP.
+- r41: selebrasi `siuuu` pencetak gol (anim.py, main.gd `selebran`). Suara opsional `suara/siuuu_1.mp3`. Belum diuji di Godot/HP.
+- r40: jalan, lari, tembak pakai mocap CMU (`tools/mocap.py`, data `mocap/*.bvh`). JALANKAN LAGI setiap selesai menjalankan anim.py. Belum diuji di Godot/HP.
+- r39: kiper punya wajah + 10 morph (`tools/wajah_kiper.py` setelah kiper.py, tekstur `model/wajah_kiper.png`; penanda baju kiper UV2.y=3). Suara `suara/<jenis>_<nomor>.mp3` otomatis dipakai bila ada; baru ada penonton_1-3. Belum diuji di Godot/HP.
+- r38: 12 klip tanpa bola diperbaiki (+tepisL, rendahR), `TEBAL` ditambah kepala/dada/jari kaki, tekukan jari tembak dipindah ke `Toleh`. Penonton tidak di-bake ulang. Belum diuji di Godot/HP.
+- r37: kontak bola di `fisika.gd` (`_kontak`): kaki IK, tangan, dan kepala mengejar bola; jari kaki menekuk saat tembak. Belum diuji di Godot/HP.
+- r36: kaki dirapatkan (9 derajat), gerak susulan pegas dibakar ke klip (`PEGAS` di anim.py), tembak/oper/gol ditulis ulang, KUAT 0.7, `acuan` disesuaikan. Belum diuji di Godot/HP.
+- r35: animasi dihaluskan (60 fps, tindak susul, sambungan loop, arah panggul/bahu lari dibetulkan, idle baru), pegas pergelangan, napas, penonton bergerak. Belum diuji di Godot/HP.
 - Godot 4.8, renderer gl_compatibility. Tes: `godot --headless --import && godot --headless -s tests/smoke.gd`
 - `model/karakter_pemain_anak_1.glb` pemain (12,5 rb segitiga), `model/penonton.glb` (3 rb). 20 tulang termasuk jari (4 jari menyatu 2 ruas + jempol).
 - Animasi di dalam GLB: idle, lari, oper, tembak, rebut, pusing, gol. Ubah di `tools/anim.py` (CLIPS), lalu `python3 -I tools/anim.py model/karakter_pemain_anak_1.glb model/penonton.glb`.

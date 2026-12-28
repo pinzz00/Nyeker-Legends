@@ -2,7 +2,7 @@ extends SkeletonModifier3D
 # Fisika gerak prosedural untuk semua animasi: transisi inersia, pegas badan/lengan,
 # pinggul membal, kaki IK menapak, dan dorongan benturan. Diisi dari main.gd dan pemain.gd.
 
-const KUAT := 1.0        # pegas badan: 0 = mati
+const KUAT := 0.7        # pegas badan: 0 = mati
 const INERSIA := 1.4     # seberapa keras percepatan mendorong badan dan lengan
 const PUTAR := 0.6       # puntiran badan atas saat berbalik arah
 const TRANSISI := 24.0   # makin besar makin cepat ganti gerak
@@ -22,15 +22,19 @@ const TULANG := [
 	["armR", "foreR", 22.0, 0.45, 3.0, 0.55],
 	["foreL", "handL", 20.0, 0.4, 3.5, 0.65],
 	["foreR", "handR", 20.0, 0.4, 3.5, 0.65],
+	["handL", "fingAL", 24.0, 0.38, 2.5, 0.45],
+	["handR", "fingAR", 24.0, 0.38, 2.5, 0.45],
 ]
 # kuda-kuda kiper (putaran di ruang tulang): condong, lengan ke depan dan terbuka
 const KUDA := [["spine", Vector3(0.18, 0, 0)], ["head", Vector3(-0.14, 0, 0)],
 	["armL", Vector3(-0.45, 0, 0.35)], ["armR", Vector3(-0.45, 0, -0.35)],
 	["foreL", Vector3(-0.7, 0, 0)], ["foreR", Vector3(-0.7, 0, 0)]]
 # jari-jari bagian badan, untuk menahan tubuh di atas tanah saat menukik atau jatuh
-const TEBAL := [["footL", 0.045], ["footR", 0.045], ["handL", 0.03], ["handR", 0.03], ["head", 0.07], ["hips", 0.08]]
+const TEBAL := [["footL", 0.045], ["footR", 0.045], ["handL", 0.03], ["handR", 0.03], ["hips", 0.08],
+	["toeL", 0.035], ["toeR", 0.035], ["head", 0.172, Vector3(-0.005, 0.171, 0.048)], ["chest", 0.07, Vector3(-0.001, 0.099, 0.046)]]
 const TUNGKAI := [["thighL", "shinL", "footL"], ["thighR", "shinR", "footR"]]
 
+var transisi := TRANSISI
 var percepatan := Vector3.ZERO  # m/s2, ruang model (+Z depan)
 var putar := 0.0                # percepatan sudut badan, rad/s2
 var jauh := false               # di luar layar: cukup transisi
@@ -40,6 +44,19 @@ var belok := 0.0                # laju putar badan, rad/s
 var siaga := 0.0                # 1 = kuda-kuda kiper
 var jejak := 0.0                # m/s, geser menyamping (kiri positif)
 var kaku := false               # tangkapan/tepisan: lengan harus tepat ke bola
+
+# kontak bola: anggota badan mengejar bola saat aksi
+const KAKI_AKSI := ["tembak", "oper", "kontrol", "tekel"]
+const JANGKAU := 0.45    # bola sedekat ini mulai dikejar (ruang tulang)
+const GESER_MAKS := 0.22 # koreksi kaki maksimum
+static var bola_dunia := Vector3.ZERO
+var aksi := "":
+	set(v):
+		aksi = v
+		_ta = 0.0
+var _ta := 0.0
+var _wk := 0.0
+var jari := 0.0          # tekukan jari kaki kanan, dipakai Toleh di pemain.gd
 
 var _d := []
 var _tungkai := []
@@ -159,6 +176,7 @@ func _process_modification_with_delta(delta: float) -> void:
 		_kaki(s, dt)
 		if _bobot < 1.0:
 			_jaga_tanah(s)
+	_kontak(s, dt)
 	_simpan(s)
 
 
@@ -168,7 +186,8 @@ func _jaga_tanah(s: Skeleton3D) -> void:
 	var angkat := 0.0
 	for c in TEBAL:
 		var tebal: float = c[1]
-		angkat = maxf(angkat, tebal - s.get_bone_global_pose(s.find_bone(c[0])).origin.y - dasar)
+		var titik: Vector3 = s.get_bone_global_pose(s.find_bone(c[0])) * (c[2] if c.size() > 2 else Vector3.ZERO)
+		angkat = maxf(angkat, tebal - titik.y - dasar)
 	if angkat > 0.0:
 		s.set_bone_pose_position(_hips, s.get_bone_pose_position(_hips) + Vector3(0, angkat * (1.0 - _bobot), 0))
 
@@ -205,7 +224,7 @@ func _transisi(s: Skeleton3D, dt: float) -> void:
 		_poff = Vector3.ZERO
 		_poffv = Vector3.ZERO
 		_ganti = false
-	var e := exp(-TRANSISI * dt)
+	var e := exp(-transisi * dt)
 	for b in _out.size():
 		var anim := s.get_bone_pose_rotation(b)
 		var x := _off[b]
@@ -215,9 +234,9 @@ func _transisi(s: Skeleton3D, dt: float) -> void:
 			v = (_vektor(_out[b] * _lalu[b].inverse()) / _dtlalu).limit_length(6.0)
 			if v.dot(x) > 0.0:
 				v = Vector3.ZERO
-		var j := v + x * TRANSISI
+		var j := v + x * transisi
 		_off[b] = (x + j * dt) * e
-		_offv[b] = (v - j * TRANSISI * dt) * e
+		_offv[b] = (v - j * transisi * dt) * e
 		var q := (_quat(_off[b]) * anim).normalized()
 		_lalu[b] = _out[b]
 		_out[b] = q
@@ -226,9 +245,9 @@ func _transisi(s: Skeleton3D, dt: float) -> void:
 		_poff = _p - hp
 		_poffv = ((_p - _plalu) / _dtlalu).limit_length(1.0)
 		_ganti = false
-	var pj := _poffv + _poff * TRANSISI
+	var pj := _poffv + _poff * transisi
 	_poff = (_poff + pj * dt) * e
-	_poffv = (_poffv - pj * TRANSISI * dt) * e
+	_poffv = (_poffv - pj * transisi * dt) * e
 	_plalu = _p
 	_p = hp + _poff
 	_dtlalu = dt
@@ -356,6 +375,49 @@ func _kaki(s: Skeleton3D, dt: float) -> void:
 			sasaran.x = minf(sasaran.x, maxf(asal[i].x, -0.03))
 		var kini := s.get_bone_global_pose(t.tapak).origin
 		_ik(s, t.paha, t.betis, t.tapak, kini.lerp(sasaran, _bobot))
+
+
+func _pos(s: Skeleton3D, nama: String) -> Vector3:
+	return s.get_bone_global_pose(s.find_bone(nama)).origin
+
+
+# putar tulang agar ujungnya mengarah ke sasaran, dibatasi "maks" radian
+func _arah(s: Skeleton3D, tulang: String, ujung: String, tuju: Vector3, w: float, maks: float) -> void:
+	var b := s.find_bone(tulang)
+	var a := s.get_bone_global_pose(b).origin
+	var v := _vektor(Quaternion((_pos(s, ujung) - a).normalized(), (tuju - a).normalized()))
+	var induk := _putaran(s, s.get_bone_parent(b))
+	s.set_bone_pose_rotation(b, induk.inverse() * _quat(v.limit_length(maks) * w) * _putaran(s, b))
+
+
+func _kontak(s: Skeleton3D, dt: float) -> void:
+	_ta += dt
+	var bola := s.global_transform.affine_inverse() * bola_dunia
+	var tangan := aksi == "tangkap" or aksi.begins_with("tepis") or aksi.begins_with("rendah") or aksi.begins_with("samping")
+	var pusat := "footR" if aksi in KAKI_AKSI else ("chest" if tangan else "head")
+	var aktif := (aksi in KAKI_AKSI and _ta < 0.45) or (tangan and _ta < 0.8) or (aksi == "sundul" and _ta < 0.6)
+	var w := 0.0
+	if aktif:
+		var jangkau := JANGKAU * (2.0 if tangan else 1.0)
+		w = clampf((jangkau - _pos(s, pusat).distance_to(bola)) / (jangkau * 0.5), 0.0, 1.0)
+	_wk = move_toward(_wk, w, dt * 10.0)
+	jari = _wk if aksi == "tembak" else 0.0
+	if _wk <= 0.0:
+		return
+	if aksi in KAKI_AKSI:
+		var geser := bola - _pos(s, "toeR")
+		geser -= geser.normalized() * minf(0.07, geser.length())  # permukaan bola, bukan pusatnya
+		var t: Dictionary = _tungkai[1]
+		_ik(s, t.paha, t.betis, t.tapak, _pos(s, "footR") + geser.limit_length(GESER_MAKS) * _wk)
+	elif tangan:
+		var dekat := "L" if _pos(s, "handL").distance_to(bola) < _pos(s, "handR").distance_to(bola) else "R"
+		for sisi in (["L", "R"] if aksi == "tangkap" else [dekat]):
+			var samping := Vector3((0.06 if sisi == "L" else -0.06) if aksi == "tangkap" else 0.0, 0, 0)
+			_arah(s, "arm" + sisi, "hand" + sisi, bola + samping, _wk, 1.8)
+			_arah(s, "fore" + sisi, "hand" + sisi, bola + samping, _wk, 1.4)
+	else:
+		_arah(s, "chest", "head", bola, _wk, 0.35)
+		_arah(s, "neck", "head", bola, _wk, 0.3)
 
 
 # IK dua tulang: tekuk lutut sampai jaraknya pas, lalu ayun paha ke sasaran

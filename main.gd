@@ -3,6 +3,7 @@ extends Node3D
 const Pemain := preload("res://pemain.gd")
 const NAMA := ["UJANG", "ASEP", "DODI", "BUDI", "JOKO", "UDIN", "UCOK", "AGUS", "BAYU", "DEDI"]
 const OMONGAN := {
+	"siuuu": ["SIUUUU!"],
 	"mulai": ["Ayo mulai!", "Siap-siap!", "Gas, bro!"],
 	"minta": ["Oper sini!", "Gue kosong!", "Sini, sini!", "Jangan maruk!"],
 	"oper": ["Nih, ambil!", "Tangkep!", "Lanjut!"],
@@ -123,6 +124,7 @@ class Kid:
 	var t := 0
 	var i := 0
 	var home := Vector2.ZERO
+	var titik := Vector2.ZERO   # titik temu umpan
 	var p := Vector2.ZERO
 	var face := Vector2.RIGHT
 	var cd := 0.0
@@ -159,9 +161,17 @@ var by := 0.3
 var vy := 0.0
 var score := [0, 0]
 var gol_tim := -1
+var arah_lari := Vector2.DOWN   # arah selebrasi, diacak tiap gol
+var putar_pesawat := 1.0
+var selebran: Kid   # pencetak gol terakhir
+var selebrasi := "siuuu"   # siuuu / lutut / pesawat, diacak tiap gol
 var time_left := 0.0
 var playing := false
 var pause := 0.0
+var mat_dunia: ShaderMaterial
+var zoom := 0.0   # 0 kamera main, 1 dekat pencetak gol
+var fokus := Vector3.ZERO
+var diam := Vector3.ZERO   # posisi kamera saat gol
 var bola: Node3D
 var ring: Node3D
 var cam: Camera3D
@@ -184,10 +194,10 @@ var hening := 0   # tidak ada celetukan santai sebelum waktu ini (ms)
 # Joystick mengambang dan tombol kontekstual (serang / bertahan).
 class Pad extends Control:
 	signal ditekan(id: String)
-	signal dilepas(id: String, daya: float, saat_serang: bool)
+	signal dilepas(id: String, daya: float, saat_serang: bool, geser: Vector2)
 	const LABEL := {
-		"a": ["Tembak", "Sliding"], "b": ["Umpan", "Ganti"],
-		"c": ["Terobosan", "Tekan"], "d": ["Lambung", "Bantu"], "lari": ["Lari", "Lari"],
+		"a": ["Tembak", "Tekel"], "b": ["Umpan", "Ganti"],
+		"c": ["Terobos", "Tekan"], "lari": ["Lari", "Lari"],
 	}
 	var joy := Vector2.ZERO
 	var sprint := false
@@ -195,16 +205,15 @@ class Pad extends Control:
 	var tenaga := 1.0
 	var joy_finger := -1
 	var pusat := Vector2.ZERO
-	var fingers := {}   # jari -> [id, waktu tekan, mode serang]
+	var fingers := {}   # jari -> [id, waktu tekan, mode serang, titik awal, geseran]
 
 	func buttons() -> Dictionary:
 		var s := size
 		return {
-			"a": [Vector2(s.x - 64, s.y - 80), 40.0],
-			"b": [Vector2(s.x - 152, s.y - 50), 33.0],
-			"c": [Vector2(s.x - 150, s.y - 130), 32.0],
-			"d": [Vector2(s.x - 62, s.y - 178), 32.0],
-			"lari": [Vector2(s.x - 232, s.y - 90), 32.0],
+			"a": [Vector2(s.x - 68, s.y - 178), 42.0],
+			"b": [Vector2(s.x - 172, s.y - 62), 40.0],
+			"c": [Vector2(s.x - 170, s.y - 172), 38.0],
+			"lari": [Vector2(s.x - 66, s.y - 66), 44.0],
 		}
 
 	func tahan(id: String) -> bool:
@@ -212,6 +221,13 @@ class Pad extends Control:
 			if f[0] == id:
 				return true
 		return false
+
+	# geseran jari pada tombol yang sedang ditahan
+	func geser(id: String) -> Vector2:
+		for f in fingers.values():
+			if f[0] == id:
+				return f[4]
+		return Vector2.ZERO
 
 	func _daya(mulai: int) -> float:
 		return clampf((Time.get_ticks_msec() - mulai) / 800.0, 0.0, 1.0)
@@ -236,7 +252,7 @@ class Pad extends Control:
 					for id in buttons():
 						var b: Array = buttons()[id]
 						if pos.distance_to(b[0]) < b[1] + 8.0:
-							fingers[e.index] = [id, Time.get_ticks_msec(), serang]
+							fingers[e.index] = [id, Time.get_ticks_msec(), serang, pos, Vector2.ZERO]
 							ditekan.emit(id)
 							break
 			else:
@@ -246,8 +262,10 @@ class Pad extends Control:
 				if fingers.has(e.index):
 					var f: Array = fingers[e.index]
 					fingers.erase(e.index)
-					dilepas.emit(f[0], _daya(f[1]), f[2])
+					dilepas.emit(f[0], _daya(f[1]), f[2], make_input_local(e).position - f[3])
 			sprint = tahan("lari")
+		elif e is InputEventScreenDrag and fingers.has(e.index):
+			fingers[e.index][4] = make_input_local(e).position - fingers[e.index][3]
 		elif e is InputEventScreenDrag and e.index == joy_finger:
 			joy = ((make_input_local(e).position - pusat) / 55.0).limit_length(1.0)
 
@@ -266,8 +284,6 @@ class Pad extends Control:
 			draw_circle(b[0], r, Color(0.3, 0.5, 0.3, 0.9) if tahan(id) else Color(0.14, 0.27, 0.16, 0.75))
 			draw_arc(b[0], r, 0, TAU, 32, Color(1, 1, 1, 0.5), 2.0)
 			draw_string(font, b[0] + Vector2(-r, 5), LABEL[id][0 if serang else 1], HORIZONTAL_ALIGNMENT_CENTER, r * 2, 13)
-		var l: Vector2 = buttons()["lari"][0]
-		draw_arc(l, 37, -PI / 2, -PI / 2 + TAU * tenaga, 32, Color("ffe14d"), 4.0)
 		for f in fingers.values():
 			if f[2] and f[0] != "lari":
 				var w := size.x * 0.24
@@ -353,23 +369,11 @@ func _world() -> void:
 	add_child(cam)
 	cam.look_at(Vector3.ZERO)
 
-	_mesh(_box(70, 1, 50), "6f9e45", Vector3(0, -0.5, 0))
-	_mesh(_box(40, 0.02, 24), "8bab55", Vector3(0, 0.01, 0))
-	for x in [-19, 0, 19]:
-		_mesh(_cyl(2.5, 2.5, 0.02, 12), "b59566", Vector3(x, 0.03, 0))
-	for l in [[0, 12, 40, 0.12], [0, -12, 40, 0.12], [20, 0, 0.12, 24], [-20, 0, 0.12, 24], [0, 0, 0.12, 24]]:
-		_mesh(_box(l[2], 0.02, l[3]), "eeeedd", Vector3(l[0], 0.04, l[1]))
+	_dunia()
+	_pohon()
+	_kampung()
 	_gawang_3d()
-	for k in 70:
-		_bamboo(-28 + k * 0.8 + randf(), -16 - randf() * 5)
-	for k in 24:
-		for s in [-1, 1]:
-			_bamboo(s * (24 + randf() * 4), -14 + k * 1.1)
-	for k in 30:
-		var fan := _kid(["d9534f", "f2c14e", "4a7fc1", "eeeeee"][k % 4], randf_range(0.8, 1.05), true)
-		fan.g.position = Vector3(-18 + k * 1.25, 0, -13.5 - randf())
-		fan.g.rotation.y = -PI / 2
-		fans.append(fan)
+	_penonton()
 
 	var bm := _sphere(0.3)
 	bm.radial_segments = 32
@@ -387,12 +391,137 @@ func _world() -> void:
 	ring = _mesh(tor, "ffe14d", Vector3(0, 0.08, 0))
 
 
-func _bamboo(x: float, z: float) -> void:
-	var h := 4 + randf() * 4
-	_mesh(_cyl(0.12, 0.16, h), "7c9c32", Vector3(x, h / 2, z))
-	for k in 2:
-		var leaf := _mesh(_cyl(0, 0.8, 1.3, 5), "3f7d35" if k else "559440", Vector3(x + randf() - 0.5, h - k, z))
-		leaf.rotation.z = randf() - 0.5
+# lapangan kampung: model dari tools/dunia.py, penonton di dalamnya melompat lewat shader
+func _pohon() -> void:
+	var data: Array = preload("res://pohon_posisi.gd").DATA
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.roughness = 1.0
+	var model := [preload("res://model/pohon_mangga_1.glb"), preload("res://model/pohon_bambu_1.glb"), preload("res://model/pohon_kelapa_1.glb"),
+			preload("res://model/pohon_mangga_ringan_1.glb"), preload("res://model/pohon_bambu_ringan_1.glb"), preload("res://model/pohon_kelapa_ringan_1.glb")]
+	var petak := {}
+	for d: Array in data:
+		var kunci := Vector3i(d[2], floori(float(d[0]) / 30.0), floori(float(d[1]) / 30.0))
+		if not petak.has(kunci):
+			petak[kunci] = []
+		petak[kunci].append(d)
+	var mesh: Array[Mesh] = []
+	for p: PackedScene in model:
+		var n: Node = p.instantiate()
+		mesh.append((n.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D).mesh)
+		n.free()
+	for kunci: Vector3i in petak:
+		var daftar: Array = petak[kunci]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh[kunci.x]
+		mm.instance_count = daftar.size()
+		for i in daftar.size():
+			var d: Array = daftar[i]
+			var t := Basis(Vector3.UP, d[4]).scaled(Vector3.ONE * float(d[3]))
+			mm.set_instance_transform(i, Transform3D(t, Vector3(d[0], 0, d[1])))
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
+
+
+# enam penonton duduk di bangku tengah, belakang pagar (bangku ada di dunia.glb)
+func _penonton() -> void:
+	var bapak := preload("res://model/karakter_penonton_bapak_duduk_1.glb")
+	var ibu := preload("res://model/karakter_penonton_ibu_duduk_1.glb")
+	var remaja := preload("res://model/karakter_penonton_remaja_perempuan_duduk_1.glb")
+	var anak := preload("res://model/karakter_penonton_anak_perempuan_duduk_1.glb")
+	# [model, tinggi berdiri, x, putar]
+	for d: Array in [[ibu, 1.6, -2.5, 0.12], [remaja, 1.5, -1.5, -0.1], [bapak, 1.7, -0.55, 0.05],
+			[anak, 1.25, 0.45, -0.08], [remaja, 1.5, 1.45, 0.15], [ibu, 1.6, 2.45, -0.14]]:
+		var fan := Kid.new()
+		fan.g = Node3D.new()
+		fan.g.position = Vector3(d[2], 0, -13.82)
+		add_child(fan.g)
+		var n: Node3D = (d[0] as PackedScene).instantiate()
+		var h: float = d[1]
+		n.scale = Vector3.ONE * h
+		n.position.y = 0.5 - 0.46 * h
+		n.rotation.y = d[3]
+		n.set_meta("y", n.position.y)
+		fan.g.add_child(n)
+		for m: MeshInstance3D in n.find_children("*", "MeshInstance3D", true, false):
+			m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		fan.m = Pemain.new()   # hanya untuk balon celetukan
+		fan.m.position.y = -0.6
+		fan.g.add_child(fan.m)
+		fans.append(fan)
+
+
+# rumah, warung, dan penjualnya: [model, posisi, tinggi]
+func _kampung() -> void:
+	for b: Array in [
+			[preload("res://model/rumah_panggung_1.glb"), Vector3(-16.5, 0, -20.5), 3.8, 0.6],
+			[preload("res://model/rumah_panggung_1.glb"), Vector3(28, 0, 15), 3.8, -2.0],
+			[preload("res://model/rumah_panggung_1.glb"), Vector3(-4, 0, 31), 3.8, 3.3],
+			[preload("res://model/rumah_tembok_1.glb"), Vector3(4.5, 0, -27), 3.8, -0.4],
+			[preload("res://model/rumah_tembok_1.glb"), Vector3(-37, 0, -17), 3.8, 1.1],
+			[preload("res://model/rumah_tembok_1.glb"), Vector3(-17, 0, 26), 3.8, 2.8],
+			[preload("res://model/rumah_bata_1.glb"), Vector3(20, 0, 29), 3.8, -2.6],
+			[preload("res://model/rumah_bata_1.glb"), Vector3(-28, 0, 15), 3.8, 1.7],
+			[preload("res://model/rumah_bata_1.glb"), Vector3(38, 0, -18), 3.8, -1.0],
+			[preload("res://model/rumah_bilik_1.glb"), Vector3(-28, 0, -28), 3.6, 0.5],
+			[preload("res://model/rumah_bilik_1.glb"), Vector3(-31, 0, 3), 3.6, 1.8],
+			[preload("res://model/rumah_bilik_1.glb"), Vector3(27, 0, -9), 3.6, -1.3],
+			[preload("res://model/rumah_joglo_1.glb"), Vector3(20, 0, -25), 4.3, -0.5],
+			[preload("res://model/rumah_joglo_1.glb"), Vector3(32, 0, 3), 4.3, -1.8],
+			[preload("res://model/pos_ronda_1.glb"), Vector3(-27, 0, -8), 3.0, 1.4],
+			[preload("res://model/pos_ronda_1.glb"), Vector3(9, 0, 25), 3.0, 3.0],
+			[preload("res://model/mushola_1.glb"), Vector3(-7, 0, -26), 7.4, 0.2],
+			[preload("res://model/warung_kayu_1.glb"), Vector3(11.5, 0, -17), 3.8, 0],
+			[preload("res://model/karakter_penjual_bapak_1.glb"), Vector3(11.2, 0.55, -16.05), 1.75]]:
+		var n: Node3D = (b[0] as PackedScene).instantiate()
+		n.position = b[1]
+		n.scale = Vector3.ONE * float(b[2])
+		if b.size() > 3:
+			n.rotation.y = b[3]
+		add_child(n)
+		for m: MeshInstance3D in n.find_children("*", "MeshInstance3D", true, false):
+			m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+func _dunia() -> void:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode cull_disabled, specular_disabled;
+uniform float sorak = 0.0;
+uniform sampler2D tanah : filter_linear_mipmap_anisotropic, repeat_enable;
+varying vec3 dunia;
+void vertex() {
+	dunia = VERTEX;
+	if (UV.x > 0.0) {
+		VERTEX.y += abs(sin(TIME * (3.0 + UV.x * 2.0) + UV.x * 40.0)) * (0.03 + 0.22 * sorak * UV.x);
+	}
+}
+void fragment() {
+	ALBEDO = COLOR.rgb;
+	if (UV.x < -0.5) {
+		// dua skala, yang kedua diputar, supaya pengulangan tidak kelihatan
+		float a = texture(tanah, dunia.xz / 4.0).r * 2.0;
+		float b = texture(tanah, mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8)) * dunia.xz / 11.0).r * 2.0;
+		ALBEDO *= pow(mix(1.0, a * mix(1.0, b, 0.45), 0.55), 2.2);
+	}
+	ROUGHNESS = 1.0;
+}
+"""
+	mat_dunia = ShaderMaterial.new()
+	mat_dunia.shader = sh
+	mat_dunia.set_shader_parameter("tanah", preload("res://model/tanah.png"))
+	var d: Node = preload("res://model/dunia.glb").instantiate()
+	add_child(d)
+	for m: MeshInstance3D in d.find_children("*", "MeshInstance3D", true, false):
+		m.material_override = mat_dunia
+		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	get_viewport().msaa_3d = Viewport.MSAA_2X
 
 
 # paksa = kejadian penting, abaikan jeda dan batas jumlah
@@ -407,7 +536,8 @@ func _ucap(p: Kid, jenis: String, peluang := 1.0, paksa := false) -> void:
 	hening = kini + randi_range(5000, 11000)
 	# nomor kalimat sama dengan nomor file suaranya
 	var n: int = randi() % OMONGAN[jenis].size()
-	var suara: AudioStream = load("res://suara/%s_%d.mp3" % [jenis, n + 1])
+	var file := "res://suara/%s_%d.mp3" % [jenis, n + 1]
+	var suara: AudioStream = load(file) if ResourceLoader.exists(file) else null
 	p.m.ucap(OMONGAN[jenis][n], suara, -6.0 if jenis == "penonton" else 0.0)
 
 
@@ -510,6 +640,7 @@ func _setup(n: int) -> void:
 
 
 func _kickoff(t: int) -> void:
+	selebran = null
 	for p in P:
 		p.p = p.home
 		p.face = Vector2(_dir(p.t), 0)
@@ -594,46 +725,66 @@ func _tembak(p: Kid, daya: float, bidik: float) -> void:
 	_ucap(p, "tembak", 0.8)
 
 
-# jenis: "umpan", "terobosan", atau "lambung"
+# jenis: "umpan", "terobosan", "lambung", atau "cungkil" (terobosan lambung)
 func _umpan(p: Kid, jenis: String, daya: float, bidik: Vector2) -> void:
 	if ball_owner != p:
 		return
 	var aim := bidik.normalized() if bidik.length() > 0.2 else p.face
 	var best: Kid
 	var nilai := -1e9
+	var terobos := jenis in ["terobosan", "cungkil"]
+	var lambung := jenis in ["lambung", "cungkil"]
 	for q in P:
 		if q.t != p.t or q == p:
 			continue
 		var r := q.p - p.p
-		var n := r.normalized().dot(aim) * 12.0 - r.length() * 0.25 - (0.0 if q.i else 5.0)
+		var n := r.normalized().dot(aim) * 20.0 - r.length() * 0.2 - (0.0 if q.i else 5.0)
+		if terobos:
+			n += r.x * _dir(p.t) * 0.3
 		if n > nilai:
 			nilai = n
 			best = q
-	var tuju := best.p + best.v * (0.3 if jenis == "umpan" else 0.6)
-	if jenis == "terobosan":
-		tuju.x += _dir(p.t) * (3.0 + daya * 4.0)
-	tuju = tuju.clamp(Vector2(-19, -11), Vector2(19, 11))
+	# arah lari yang dituju bola terobosan: gerak teman, condong ke gawang lawan
+	var lari := (best.v + Vector2(_dir(p.t) * 4.0, 0.0)).normalized()
+	var tiba := 4.0 if terobos else 5.0   # laju bola saat sampai
+	var tuju := best.p
+	for k in 4:
+		var d := bp.distance_to(tuju)
+		var awal := sqrt(tiba * tiba + 2.0 * GESEK * d)
+		var waktu := clampf(d / 11.0, 0.8, 1.7) if lambung else (awal - tiba) / GESEK
+		if terobos:
+			tuju = best.p + lari * minf(3.0 + daya * 4.0, 6.5 * waktu)
+		else:
+			tuju = best.p + best.v * waktu * (0.8 if lambung else 1.0)
+		tuju = tuju.clamp(Vector2(-19, -11), Vector2(19, 11))
+	best.titik = tuju
 	var jarak := bp.distance_to(tuju)
-	if jenis == "lambung":
+	if lambung:
 		var waktu := clampf(jarak / 11.0, 0.8, 1.7)
 		_kick(p, tuju - bp, jarak / waktu * (1.02 + jarak * 0.006) * (0.9 + daya * 0.25), G * waktu * 0.52, 0.0, best)
 	else:
-		_kick(p, tuju - bp, clampf(6.0 + jarak * 0.8, 8.0, 21.0) * (0.92 + daya * 0.3), 0.0, 0.0, best)
+		var laju := sqrt(tiba * tiba + 2.0 * GESEK * jarak) * (0.97 + daya * 0.15)
+		_kick(p, tuju - bp, clampf(laju, 8.0, 21.0), 0.0, 0.0, best)
 	_ucap(p, "oper", 0.35)
+
+
+# bola masih menuju titik temu umpan
+func _jemput(p: Kid) -> bool:
+	return p == penerima and not ball_owner and bv.dot(p.titik - bp) > 0 and bp.distance_to(p.titik) > 1.2
 
 
 func _rebut(p: Kid) -> void:
 	var o := ball_owner
 	if p.cd > 0 or p.stun > 0 or not o or o.t == p.t or bp.distance_to(p.p) > 1.3 or _memegang(o):
 		return
+	var belakang := o.face.dot((p.p - o.p).normalized()) < -0.3
+	var terjangkau := bp.distance_to(p.p) < 0.95 and bp.distance_to(p.p) < bp.distance_to(o.p) + 0.25
+	var tabrak := belakang and p.p.distance_to(o.p) < 0.9
+	if not terjangkau and not tabrak:
+		return
 	p.cd = 0.9
 	_aksi(p, "tekel", 0.6)
-	var peluang := 0.4 if p.t else 0.65
-	if o.v.length() > 6.0:
-		peluang += 0.15
-	if o.face.dot((p.p - o.p).normalized()) < -0.3:
-		peluang -= 0.25
-	if randf() < peluang:
+	if not belakang:
 		_dorong(o, o.p - p.p, 2.0)
 		ball_owner = p
 		o.aksi_t = 0.0
@@ -696,9 +847,7 @@ func _serang() -> bool:
 func _tekan(id: String) -> void:
 	if not playing or pause > 0 or pad.serang:
 		return
-	if id == "a":
-		_sliding(me)
-	elif id == "b":
+	if id == "b":
 		var urut := P.filter(func(q): return q.t == 0 and q.i and q != me)
 		urut.sort_custom(func(a, b): return a.p.distance_to(bp) < b.p.distance_to(bp))
 		if urut:
@@ -706,9 +855,23 @@ func _tekan(id: String) -> void:
 			kunci_ganti = 1.5
 
 
-func _lepas(id: String, daya: float, saat_serang: bool) -> void:
-	if not playing or pause > 0 or not saat_serang or id == "lari":
+func _lepas(id: String, daya: float, saat_serang: bool, geser := Vector2.ZERO) -> void:
+	if not playing or pause > 0 or id == "lari":
 		return
+	if not saat_serang:
+		if id == "a":
+			# ketuk: tekel berdiri; geser: sliding
+			if geser.length() > 30.0:
+				_sliding(me)
+			elif me.cd <= 0 and me.stun <= 0:
+				_rebut(me)
+				if me.cd <= 0:
+					me.cd = 0.5
+					_aksi(me, "tekel", 0.4)
+		return
+	# geser tombol Umpan atau Terobos: versi lambung
+	if geser.length() > 30.0:
+		id = {"b": "d", "c": "e"}.get(id, id)
 	# ditekan sebelum bola sampai: dijalankan saat diterima
 	antre = [id, daya, 0.9]
 
@@ -720,7 +883,7 @@ func _aksi_serang(p: Kid) -> void:
 	if id == "a":
 		_tembak(p, daya, pad.joy.y)
 	else:
-		var jenis: String = {"b": "umpan", "c": "terobosan", "d": "lambung"}[id]
+		var jenis: String = {"b": "umpan", "c": "terobosan", "d": "lambung", "e": "cungkil"}[id]
 		_umpan(p, jenis, daya, pad.joy)
 
 
@@ -761,7 +924,7 @@ func _fisika(dt: float) -> void:
 			p.v = p.v.move_toward(tuju, (22.0 if rem else 14.0) * dt)
 			var hadap := p.v if p.v.length() > 0.4 else Vector2.ZERO
 			# kiper menghadap bola selama tidak sedang berlari jauh
-			if p.i == 0 and ball_owner != p and p.v.length() < 4.5 and (bp.x - p.p.x) * _dir(p.t) > 0.5:
+			if p.i == 0 and p != selebran and ball_owner != p and p.v.length() < 4.5 and (bp.x - p.p.x) * _dir(p.t) > 0.5:
 				hadap = bp - p.p
 			if hadap != Vector2.ZERO and p.stun <= 0:
 				p.face = p.face.rotated(clampf(p.face.angle_to(hadap), -11.0 * dt, 11.0 * dt))
@@ -950,14 +1113,26 @@ func _cek_gol() -> void:
 	score[t] += 1
 	ball_owner = null
 	lanjut = 1 - t
-	pause = 2.5
+	pause = 3.2   # 0,7 dtk lari + selebrasi
 	gol_tim = t
 	antre.clear()
 	_hud("GOOOL!")
 	for p in P:
 		p.m.diam()
 	var pencetak := penendang if penendang and penendang.t == t else _nearest(t)
-	_ucap(pencetak, "gol", 1.0, true)
+	selebran = pencetak
+	selebrasi = ["siuuu", "lutut", "pesawat"].pick_random()
+	arah_lari = Vector2(randf_range(-1.0, 1.0), randf_range(0.3, 1.0)).normalized()
+	if selebrasi == "siuuu":   # siuuu boleh lari menjauhi kamera
+		arah_lari.y *= [-1.0, 1.0].pick_random()
+	putar_pesawat = [-1.0, 1.0].pick_random()
+	pencetak.luncur = 0.0
+	pencetak.stun = 0.0
+	pencetak.terbang = 0.0
+	# teriak pas mendarat
+	get_tree().create_timer(1.75).timeout.connect(func():
+		if pause > 0 and is_instance_valid(pencetak.m):
+			_ucap(pencetak, "siuuu" if selebrasi == "siuuu" else "gol", 1.0, true))
 	if randf() < 0.5:
 		_ucap(fans.pick_random(), "penonton", 1.0, true)
 	# balasan lawan menyusul supaya suara tidak bertumpuk
@@ -1062,6 +1237,9 @@ func _ai(p: Kid, chaser: Kid, dt: float) -> void:
 				var puncak := 0.0 if gaya == "rendah" else clampf(tiba - 0.8, 0.1, 0.25 if gaya == "samping" else 0.6)
 				p.vt = sqrt(2.0 * G * puncak)
 				_aksi(p, gaya + ("R" if p.v.dot(Vector2(-p.face.y, p.face.x)) > 0 else "L"), 0.8)
+	elif _jemput(p):
+		to = p.titik
+		lari = true
 	elif p == chaser or p == penerima:
 		to = bp + bv * 0.3 if not o else bp
 		lari = p.p.distance_to(to) > 3.0
@@ -1071,7 +1249,7 @@ func _ai(p: Kid, chaser: Kid, dt: float) -> void:
 	var v := to - p.p
 	if v.length() > 0.25:
 		_move(p, v.normalized() * minf(1.0, v.length()), sp if p.i else 6.0, lari)
-	if o and o.t != p.t and p == chaser and randf() < dt * 1.6:
+	if o and o.t != p.t and p == chaser and randf() < dt * (1.6 if p.t == 0 else 1.2):
 		_rebut(p)
 
 
@@ -1115,7 +1293,7 @@ func _step(dt: float) -> void:
 		if teman:
 			_ucap(teman.pick_random(), "minta")
 	var bantu: Kid
-	if pad.tahan("d") and not pad.serang:
+	if pad.tahan("c") and not pad.serang and pad.geser("c").y < -30.0:
 		for q in P:
 			if q.t == 0 and q.i and q != me and (not bantu or q.p.distance_to(bp) < bantu.p.distance_to(bp)):
 				bantu = q
@@ -1127,8 +1305,14 @@ func _step(dt: float) -> void:
 			# tombol Tekan, atau menjemput umpan saat joystick diam
 			var kejar := (pad.tahan("c") and not pad.serang) or (p == penerima and not ball_owner and arah.length() < 0.2)
 			if kejar:
-				arah = (bp + bv * 0.2 - p.p).normalized()
-				if pad.tahan("c") and not pad.serang:
+				var ke := p.titik if _jemput(p) else bp + bv * 0.2
+				var o := ball_owner
+				# geser Tekan ke samping: membayangi tanpa menyerbu
+				var bayang := pad.tahan("c") and not pad.serang and absf(pad.geser("c").x) > 30.0
+				if o and o.t != p.t and (bayang or o.face.dot((p.p - o.p).normalized()) < -0.3):
+					ke = o.p + (Vector2(-_dir(p.t) * 20.0, 0.0) - o.p).normalized() * (1.6 if bayang else 0.9)
+				arah = (ke - p.p).limit_length(1.0)
+				if pad.tahan("c") and not pad.serang and not bayang:
 					_rebut(p)
 			_move(p, arah, 5.3, pad.sprint)
 		elif p == bantu:
@@ -1161,13 +1345,29 @@ func _step(dt: float) -> void:
 
 func _process(delta: float) -> void:
 	_ayun_jaring(delta)
+	mat_dunia.set_shader_parameter("sorak", 1.0 if pause > 0 and gol_tim >= 0 else 0.0)
 	var dt := minf(0.05, delta)
+	var sorak := pause > 0 and gol_tim >= 0
+	for i in fans.size():   # penonton bersorak: membal di bangku
+		var n: Node3D = fans[i].g.get_child(0)
+		var naik := absf(sin(Time.get_ticks_msec() * 0.009 + i * 1.7)) * 0.12 if sorak else 0.0
+		n.position.y = float(n.get_meta("y")) + naik
 	if playing:
 		pad.serang = _serang()
 		pad.tenaga = me.tenaga
 		if pause > 0:
 			pause -= dt
 			if gol_tim >= 0:
+				if selebran:
+					if pause > 2.5:   # ancang-ancang lari
+						selebran.mau = arah_lari * 4.5
+					elif selebrasi == "lutut":   # meluncur ke arah kamera, makin pelan
+						selebran.v = arah_lari * 4.5 * clampf((pause - 1.2) / 1.3, 0.0, 1.0)
+						selebran.mau = selebran.v
+					elif selebrasi == "pesawat":   # lari memutar
+						selebran.mau = arah_lari.rotated((2.5 - pause) * 2.6 * putar_pesawat) * 4.0
+					else:
+						selebran.mau = Vector2.ZERO
 				_fisika(dt)
 				_bola(dt)
 		else:
@@ -1203,6 +1403,11 @@ func _process(delta: float) -> void:
 		var aksi := ""
 		if pause > 0 and p.t == gol_tim:
 			aksi = "gol"
+			if p == selebran:
+				aksi = "lari" if pause > 2.5 else selebrasi
+				# membelakangi kamera dulu, supaya habis putar 180 menghadap kamera
+				if selebrasi == "siuuu" and pause <= 2.5:
+					p.face = p.face.rotated(clampf(p.face.angle_to(Vector2(0, -1)), -12.0 * dt, 12.0 * dt))
 		elif p.aksi_t > 0:
 			aksi = p.aksi
 		elif p.stun > 0 and playing:
@@ -1225,7 +1430,7 @@ func _process(delta: float) -> void:
 			else:
 				mundur = maju < -0.3
 		# langkah diselaraskan dengan kecepatan agar kaki tidak meluncur
-		var acuan: float = {"jalan": 2.2, "lari": 5.0, "sprint": 7.4}.get(aksi, 0.0)
+		var acuan: float = {"jalan": 1.9, "lari": 4.3, "sprint": 6.25, "pesawat": 4.3}.get(aksi, 0.0)
 		if acuan > 0.0:
 			cepat = clampf(p.v.length() / acuan, 0.6, 1.4) * (-1.0 if mundur else 1.0)
 		p.m.main(aksi, cepat, p.baru and aksi == p.aksi)
@@ -1234,10 +1439,28 @@ func _process(delta: float) -> void:
 			var waspada := p.i == 0 and playing and ball_owner != p and aksi in ["idle", "jalan"] and p.p.distance_to(bp) < 14.0
 			p.m.pegas.siaga = 1.0 if waspada else 0.0
 		p.baru = false
+		p.m.lelah = 1.0 - p.tenaga
 		p.m.kalah = pause > 0 and gol_tim >= 0 and p.t != gol_tim
 		p.lari = false
 		p.m.lihat = Vector3(bp.x, by, bp.y)
 	bola.position = Vector3(bp.x, by, bp.y)
+	preload("res://fisika.gd").bola_dunia = bola.global_position
 	ring.position = Vector3(me.p.x, 0.08, me.p.y)
-	cam.position = Vector3(bp.x * 0.85, 7.5, 11.0 + bp.y * 0.5)
-	cam.look_at(Vector3(bp.x * 0.85, 0.3, bp.y * 0.5 - 0.5))
+	# zoom ke pencetak gol selama selebrasi, lalu kembali halus
+	var rayakan := pause > 0 and gol_tim >= 0 and is_instance_valid(selebran)
+	if rayakan:
+		var titik := Vector3(selebran.p.x, selebran.tinggi * 0.5, selebran.p.y)
+		fokus = titik if zoom <= 0.0 else fokus.lerp(titik, 1.0 - exp(-10.0 * delta))
+	if rayakan and zoom <= 0.0:
+		diam = cam.position
+	zoom = move_toward(zoom, 1.0 if rayakan else 0.0, delta * 1.8)
+	var z := smoothstep(0.0, 1.0, zoom)
+	var pos := Vector3(bp.x * 0.85, 6.4, 12.5 + bp.y * 0.6)
+	var arah := Vector3(bp.x * 0.85, 1.0, bp.y * 0.6 - 3.5)
+	# kamera diam di tempat: cuma menoleh ke pencetak gol lalu memperbesar (fov)
+	cam.position = diam if rayakan else pos.lerp(diam, z)
+	var sasaran := fokus + Vector3(0, 0.9, 0)
+	cam.look_at(arah.lerp(sasaran, z))
+	# tinggi pandangan sekitar 3,6 m di jarak pencetak gol
+	var dekat := rad_to_deg(2.0 * atan(1.8 / maxf(cam.position.distance_to(sasaran), 2.0)))
+	cam.fov = lerpf(42.0, minf(dekat, 42.0), z)

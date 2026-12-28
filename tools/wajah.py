@@ -16,7 +16,7 @@ im=j['images'][0];bv=j['bufferViews'][im['bufferView']]
 tex=np.array(Image.open(io.BytesIO(bn[bv.get('byteOffset',0):][:bv['byteLength']])).convert('RGB'))
 P0=np.array(V['POSITION']);UV0=np.array(V['TEXCOORD_0']);I0=np.array(I)
 def warna(uv):
-    h,w=tex.shape[:2];return tex[(np.clip(uv[...,1],0,.999)*h).astype(int),(np.clip(uv[...,0],0,.999)*w).astype(int)]
+    h,w=tex.shape[:2];uv=uv%1;return tex[(uv[...,1]*h).astype(int)%h,(uv[...,0]*w).astype(int)%w]
 sm=lambda v:(lambda u:u*u*(3-2*u))(np.clip(v,0,1))
 P_=lambda i:V['POSITION'][i]
 key=lambda i:tuple(np.round(P_(i),5))
@@ -443,7 +443,7 @@ for lo,hi,col_ in ((s_,ua,(163,78,72)),(lb,s_,(184,94,86))):
 pakai((224,146,132),np.exp(-(X/.015)**2-((Y-(s_-.0048))/.0026)**2)*.45)
 pakai((88,30,32),np.exp(-((Y-s_)/.0011)**2)*p**.3*(abs(t)<1.04))
 pakai((140,75,58),np.exp(-((Y-(lb-.0035))/.0028)**2)*p*.3)
-Image.fromarray(np.clip(c,0,255).astype(np.uint8)).save(os.path.join(os.path.dirname(path),'wajah.png'))
+Image.fromarray(np.clip(c,0,255).astype(np.uint8)).save(os.path.join(os.path.dirname(path),'wajah_kiper.png' if 'kiper' in os.path.basename(path) else 'wajah.png'))
 
 # ---------- tulis GLB ringkas ----------
 blob=bytearray();views=[];accs=[]
